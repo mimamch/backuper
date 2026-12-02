@@ -2,6 +2,8 @@
 
 Self-hosted, scheduled backups of PostgreSQL databases and folders to any S3-compatible storage (AWS S3, Cloudflare R2, MinIO, DigitalOcean Spaces, …), managed from a web dashboard.
 
+![Backuper dashboard: backup plans](docs/plans.png)
+
 ## Features
 
 - **Dashboard:** create, edit, pause and run backup plans; browse, download and delete backups.
