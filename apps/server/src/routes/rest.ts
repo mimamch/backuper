@@ -74,7 +74,11 @@ export const rest = new Hono<AuthEnv>()
   /* -------------------------------- auth -------------------------------- */
   .get("/status", async (c) => {
     const anyUser = await db.selectFrom("users").select("id").limit(1).executeTakeFirst();
-    return c.json({ setupRequired: !anyUser, user: (await getCurrentUser(c)) ?? null });
+    return c.json({
+      setupRequired: !anyUser,
+      user: (await getCurrentUser(c)) ?? null,
+      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, // cron schedules run in this zone (TZ env)
+    });
   })
   .post("/setup", validate("json", z.object({ name, email, password })), async (c) => {
     const p = c.req.valid("json");

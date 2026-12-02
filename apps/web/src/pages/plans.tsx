@@ -15,7 +15,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
-import { Confirm, ErrorMessage, formatBytes, PageHeader, timeAgo } from "@/lib/helpers";
+import { Confirm, ErrorMessage, formatBytes, formatDate, PageHeader, timeAgo } from "@/lib/helpers";
 import { BackupStatus } from "@/pages/backups";
 
 const listPlans = () => call(api.plans.$get());
@@ -34,6 +34,10 @@ const PRESETS = [
   { label: "Monthly (1st 03:00)", cron: "0 3 1 * *" },
 ];
 
+/** The server's timezone: cron schedules run in it. Read from the cached status query. */
+const useServerTimezone = () =>
+  useQuery({ queryKey: ["status"], queryFn: () => call(api.status.$get()), select: (s) => s.timezone }).data;
+
 const target = (p: Plan) => {
   const c = p.config as Record<string, string>;
   return p.type === "postgresql" ? `${c.username}@${c.host}:${c.port}/${c.database}` : c.path;
@@ -49,6 +53,7 @@ export const PlansPage = () => {
     refetchInterval: (q) => (q.state.data?.some((p) => p.running) ? 2000 : 15_000),
   });
   const storages = useQuery({ queryKey: ["storages"], queryFn: () => call(api.storages.$get()) });
+  const tz = useServerTimezone();
   const [params, setParams] = useSearchParams();
   const status = params.get("status") === "active" || params.get("status") === "paused" ? params.get("status")! : "all";
   const shown = plans.data?.filter((p) => status === "all" || p.active === (status === "active"));
@@ -171,7 +176,7 @@ export const PlansPage = () => {
                     <p className="text-xs text-muted-foreground">Schedule</p>
                     <p className="mt-1 font-mono">{p.schedule}</p>
                     <p className="text-xs text-muted-foreground">
-                      {p.active ? (p.nextRun ? `Next ${timeAgo(p.nextRun)}` : "—") : "Paused"}
+                      {p.active ? (p.nextRun ? `Next ${formatDate(p.nextRun, tz)} (${timeAgo(p.nextRun)})` : "—") : "Paused"}
                     </p>
                   </div>
                   <div>
@@ -247,6 +252,7 @@ const PlanDialog = ({ plan, storages, onClose }: { plan: Plan | null; storages: 
   const [type, setType] = useState<PlanType>(plan?.type ?? "postgresql");
   const [name, setName] = useState(plan?.name ?? "");
   const [schedule, setSchedule] = useState(plan?.schedule ?? "0 2 * * *");
+  const tz = useServerTimezone();
   const [maxBackups, setMaxBackups] = useState(String(plan?.max_backups ?? 7));
   const [storageId, setStorageId] = useState(plan?.storage_id ?? storages[0]?.id ?? "");
   const [pg, setPg] = useState({
@@ -390,7 +396,10 @@ const PlanDialog = ({ plan, storages, onClose }: { plan: Plan | null; storages: 
                   </Button>
                 ))}
               </div>
-              <FieldDescription>minute hour day-of-month month day-of-week, in the server's timezone (TZ).</FieldDescription>
+              <FieldDescription>
+                minute hour day-of-month month day-of-week. Times are in the server's timezone
+                {tz ? <strong> {tz}</strong> : null}, set with the <code>TZ</code> environment variable.
+              </FieldDescription>
             </Field>
 
             <div className="grid gap-4 sm:grid-cols-2">
