@@ -16,7 +16,7 @@ jobs:
       - name: Extract version from package.json
         id: package_version
         run: |
-          VERSION=$(jq -r .version apps/backuper/package.json)
+          VERSION=$(jq -r .version package.json)
 
           echo "Detected version: $VERSION"
 
@@ -44,7 +44,7 @@ jobs:
       - name: Build and push Docker image
         uses: docker/build-push-action@v5
         with:
-          context: ./apps/backuper
+          context: .
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}

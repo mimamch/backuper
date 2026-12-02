@@ -1,0 +1,9 @@
+node_modules/
+data/
+dist/
+.env
+.DS_Store
+# v1 leftovers with real credentials (imported on first start, never commit)
+config.yaml
+logs/
+apps/backuper/
