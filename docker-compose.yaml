@@ -1,0 +1,16 @@
+services:
+  backuper:
+    container_name: backuper
+    image: mimamch/backuper:latest
+    restart: unless-stopped
+    ports:
+      - "5555:5555"
+    environment:
+      - TZ=Asia/Jakarta # timezone for cron schedules
+    volumes:
+      - ./data:/app/data # SQLite database: plans, storages, backup history
+      # upgrading from v1: mount your old config.yaml + logs, they are imported on first start
+      # - ./config.yaml:/app/config.yaml
+      # - ./logs:/app/logs
+      # (type: dir plans) mount the folders to back up
+      # - /path/on/your/host:/backup/assets:ro

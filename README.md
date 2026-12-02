@@ -1,99 +1,83 @@
-# Databases Auto Backup Tool
+# Backuper
 
-A lightweight, automated backup solution designed to securely copy your PostgreSQL databases and local directories to any S3-compatible storage (e.g., AWS S3, MinIO, Cloudflare R2, DigitalOcean Spaces) on a defined schedule.
+Self-hosted, scheduled backups of PostgreSQL databases and folders to any S3-compatible storage (AWS S3, Cloudflare R2, MinIO, DigitalOcean Spaces, …), managed from a web dashboard.
 
 ## Features
 
-- **Automated Scheduling:** Define your backup frequency using standard cron schedule expressions.
-- **Multiple Targets:** Built-in support for backing up both PostgreSQL databases and local directories.
-- **S3 Compatible Storage:** Seamlessly upload compressed backups to any S3-compatible bucket.
-- **Hot-Reload:** Automatically detects changes in your `config.yaml` file. No container restart is required when adjusting your schedules or adding plans.
-- **History Retention:** Automatically retain a maximum number of backups per plan (`max_backups`) and clean up old ones.
-- **Containerized for Easy Deployment:** Ships with `pg_dump` and `pg_isready` built-in inside a lightweight Docker image. No need to install PostgreSQL clients on your host machine.
+- **Dashboard:** create, edit, pause and run backup plans; browse, download and delete backups.
+- **Cron schedules** with next-run preview, **retention** per plan (`Keep last N`, older files are deleted from storage).
+- **PostgreSQL** (`pg_dump -Fc`) and **folder** backups, zipped and streamed straight to S3 (no full copy on disk for folders).
+- **Multiple storages:** each plan picks its bucket; "Test" buttons check credentials before you save.
+- **Internal SQLite database** in `./data`: plans, storages and the full backup history. No config file to edit.
+- Ships with `pg_dump`/`psql` from the official PostgreSQL repo inside the Docker image.
 
-## Getting Started
+## Quick start
 
-### Prerequisites
+```yaml
+# docker-compose.yaml
+services:
+  backuper:
+    container_name: backuper
+    image: mimamch/backuper:latest
+    restart: unless-stopped
+    ports:
+      - "5555:5555"
+    environment:
+      - TZ=Asia/Jakarta # timezone for cron schedules
+    volumes:
+      - ./data:/app/data
+      # folders to back up (type: Folder plans), e.g.
+      # - /path/on/host:/backup/assets:ro
+```
 
-Ensure you have the following installed on your machine:
+```bash
+docker compose up -d
+```
 
-- [Docker](https://docs.docker.com/get-docker/)
-- [Docker Compose](https://docs.docker.com/compose/install/)
+Open http://localhost:5555, create your account, add a storage, then add a plan.
 
-### Installation & Deployment
+> Put the dashboard behind HTTPS (a reverse proxy) when it's reachable from the internet: it holds your database passwords and S3 keys.
 
-1. **Create a `docker-compose.yaml` file:**
+### Upgrading from v1 (config.yaml)
 
-   ```yaml
-   services:
-     backuper:
-       container_name: backuper
-       image: mimamch/backuper:latest
-       restart: unless-stopped
-       volumes:
-         - ./config.yaml:/app/config.yaml
-         - ./logs:/app/logs
+Mount your old `config.yaml` and `logs/` once:
 
-         # (uncomment code below if you use type: dir)
-         # - /path/on/your/host:/app/to-backup/assets
-   ```
+```yaml
+    volumes:
+      - ./data:/app/data
+      - ./config.yaml:/app/config.yaml
+      - ./logs:/app/logs
+```
 
-2. **Create a `config.yaml` file:**
+On first start the storage, plans and backup history (needed for retention) are imported into the database. After that the dashboard is the source of truth and both mounts can be removed.
 
-   Paste and configure your S3 credentials and backup plans.
+### Forgot your password
 
-   ```yaml
-   storage:
-     s3:
-       access_key: "your_s3_access_key"
-       secret_key: "your_s3_secret_key"
-       endpoint: "https://s3.your-region.amazonaws.com"
-       region: "auto"
-       bucket: "your-backup-bucket"
+```bash
+docker compose exec -it backuper node apps/server/src/reset-password.ts
+```
 
-   plans:
-     # 1. PostgreSQL Backup Plan Example
-     - name: production-postgres
-       active: true
-       schedule: "0 2 * * *" # Runs every day at 2:00 AM
-       max_backups: 5 # Keeps the 5 most recent backups, deletes older ones
-       type: postgresql
-       postgresql:
-         host: db-host-or-ip
-         port: 5432
-         username: postgres
-         password: your-password
-         database: my_app_db
+## Configuration
 
-     # 2. Directory Backup Plan Example
-     - name: application-assets
-       active: true
-       schedule: "0 3 * * 0" # Runs every Sunday at 3:00 AM
-       max_backups: 3
-       type: dir
-       dir:
-         path: "/app/to-backup/assets" # Path mapped via volumes in docker-compose.yaml
-   ```
+| Variable      | Default         | Description                                    |
+| ------------- | --------------- | ---------------------------------------------- |
+| `PORT`        | `5555`          | HTTP port                                      |
+| `DATA_DIR`    | `./data`        | SQLite database and temporary files            |
+| `TZ`          | system          | Timezone for cron schedules                    |
+| `CONFIG_FILE` | `./config.yaml` | v1 config, imported once into an empty database |
 
-3. **Start the service:**
+## Development
 
-   Run the application in the background. It will automatically read your `config.yaml`.
+Requires Node.js 24 and pnpm.
 
-   ```bash
-   docker compose up -d
-   ```
+```bash
+pnpm install
+pnpm dev        # server on :5555 + dashboard with hot reload on http://localhost:5173
+pnpm typecheck
+pnpm test
+```
 
-## Logs and Audits
+- `apps/server`: Hono API, Kysely + SQLite (`src/db`), scheduler and runner (`src/backup`).
+- `apps/web`: React + Vite + shadcn/ui dashboard, typed API client from the server's routes.
 
-The system manages local status logs regarding backup success, errors, size metrics, and file locations in the `./logs` directory natively mounted by Docker Compose (`./logs:/app/logs`).
-
-## Contributing
-
-Contributions, issues, and feature requests are very welcome! If you'd like to extend the tool (e.g., adding MySQL, Redis, or local storage support):
-
-1. Ensure you have **Node.js** installed on your machine.
-2. Install dependencies: `npm install` (or you can use `pnpm`).
-3. Create a new handler logic inside `src/handler/` that implements the `DatabaseHandler` type.
-4. Run locally in watch mode to test: `npm run dev`
-
-Submit a Pull Request whenever you are ready!
+To add a backup type (MySQL, Redis, …), add a handler in `apps/server/src/backup/handlers.ts` (config schema, `test`, `collect`) and its form fields in `apps/web/src/pages/plans.tsx`.
