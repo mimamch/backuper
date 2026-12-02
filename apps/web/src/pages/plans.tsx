@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarClock, Database, Folder, History, Pencil, Play, PlugZap, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { toast } from "sonner";
 import { api, call } from "@/api";
 import { Badge } from "@/components/ui/badge";
@@ -49,6 +49,9 @@ export const PlansPage = () => {
     refetchInterval: (q) => (q.state.data?.some((p) => p.running) ? 2000 : 15_000),
   });
   const storages = useQuery({ queryKey: ["storages"], queryFn: () => call(api.storages.$get()) });
+  const [params, setParams] = useSearchParams();
+  const status = params.get("status") === "active" || params.get("status") === "paused" ? params.get("status")! : "all";
+  const shown = plans.data?.filter((p) => status === "all" || p.active === (status === "active"));
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: ["plans"] });
     queryClient.invalidateQueries({ queryKey: ["backups"] });
@@ -88,7 +91,25 @@ export const PlansPage = () => {
 
   return (
     <>
-      <PageHeader title="Plans" description="What to back up, when, and how many copies to keep." action={add} />
+      <PageHeader
+        title="Plans"
+        description="What to back up, when, and how many copies to keep."
+        action={
+          <div className="flex gap-2">
+            <Select value={status} onValueChange={(v) => setParams(v === "all" ? {} : { status: v })}>
+              <SelectTrigger className="w-32">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All</SelectItem>
+                <SelectItem value="active">Active</SelectItem>
+                <SelectItem value="paused">Paused</SelectItem>
+              </SelectContent>
+            </Select>
+            {add}
+          </div>
+        }
+      />
       <ErrorMessage error={plans.error} />
 
       {!plans.data ? (
@@ -118,9 +139,13 @@ export const PlansPage = () => {
             )}
           </EmptyContent>
         </Empty>
+      ) : shown!.length === 0 ? (
+        <p className="rounded-xl border p-8 text-center text-sm text-muted-foreground">
+          No {status} plans.
+        </p>
       ) : (
         <div className="grid gap-4">
-          {plans.data.map((p) => {
+          {shown!.map((p) => {
             const Icon = TYPES[p.type].icon;
             return (
               <Card key={p.id} className={p.active ? "" : "opacity-70"}>
