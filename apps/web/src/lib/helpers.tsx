@@ -17,8 +17,8 @@ export const formValues = (e: FormEvent<HTMLFormElement>) => {
   return Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>;
 };
 
-export const formatDate = (iso: string | null) =>
-  iso ? new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "Never";
+export const formatDate = (iso: string | null, timeZone?: string) =>
+  iso ? new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short", timeZone }) : "Never";
 
 /** 1536 → "1.5 KB" */
 export const formatBytes = (n: number | null) => {
