@@ -9,6 +9,10 @@ export const env = z
     PORT: z.coerce.number().default(5555),
     /** SQLite database + temporary files while a backup runs. */
     DATA_DIR: z.string().default("./data"),
+    /** postgres://user:pass@host:5432/db — leave empty to use SQLite in DATA_DIR. */
+    DATABASE_URL: z.preprocess(emptyAsUndefined, z.string().optional()),
+    /** Postgres schema for backuper's tables, created if missing. */
+    DATABASE_SCHEMA: z.preprocess(emptyAsUndefined, z.string().default("public")),
     /** v1 config.yaml (and its logs/ folder next to it), imported once into an empty database. */
     CONFIG_FILE: z.string().default("./config.yaml"),
     /** Built dashboard (apps/web/dist). */

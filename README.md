@@ -10,7 +10,7 @@ Self-hosted, scheduled backups of PostgreSQL databases and folders to any S3-com
 - **Cron schedules** with next-run preview, **retention** per plan (`Keep last N`, older files are deleted from storage).
 - **PostgreSQL** (`pg_dump -Fc`) and **folder** backups, zipped and streamed straight to S3 (no full copy on disk for folders).
 - **Multiple storages:** each plan picks its bucket; "Test" buttons check credentials before you save.
-- **Internal SQLite database** in `./data`: plans, storages and the full backup history. No config file to edit.
+- **Internal database:** SQLite in `./data` by default, or PostgreSQL via `DATABASE_URL`. Holds plans, storages and the full backup history. No config file to edit.
 - Ships with `pg_dump`/`psql` from the official PostgreSQL repo inside the Docker image.
 
 ## Quick start
@@ -53,6 +53,10 @@ Mount your old `config.yaml` and `logs/` once:
 
 On first start the storage, plans and backup history (needed for retention) are imported into the database. After that the dashboard is the source of truth and both mounts can be removed.
 
+### Switching from SQLite to PostgreSQL
+
+Set `DATABASE_URL` (and optionally `DATABASE_SCHEMA`) and keep the `./data` volume mounted. On the next start, if that PostgreSQL schema is still empty, everything in `data/database.db` (users, storages, plans, backup history) is copied into it once. The SQLite file is left in place: remove `DATABASE_URL` to go back to it (changes made since then stay in PostgreSQL only).
+
 ### Forgot your password
 
 ```bash
@@ -65,6 +69,8 @@ docker compose exec -it backuper node apps/server/src/reset-password.ts
 | ------------- | --------------- | ---------------------------------------------- |
 | `PORT`        | `5555`          | HTTP port                                      |
 | `DATA_DIR`    | `./data`        | SQLite database and temporary files            |
+| `DATABASE_URL` | empty          | `postgres://user:pass@host:5432/db` to store data in PostgreSQL instead of SQLite |
+| `DATABASE_SCHEMA` | `public`    | PostgreSQL schema for backuper's tables, created if missing |
 | `TZ`          | system          | Timezone for cron schedules                    |
 | `CONFIG_FILE` | `./config.yaml` | v1 config, imported once into an empty database |
 

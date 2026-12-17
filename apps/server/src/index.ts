@@ -6,6 +6,7 @@ import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { logger } from "hono/logger";
 import { startScheduler } from "./backup/runner.ts";
+import { importSqlite } from "./db/import-sqlite.ts";
 import { importV1Config } from "./db/import-v1.ts";
 import { migrate } from "./db/index.ts";
 import { env } from "./env.ts";
@@ -36,6 +37,7 @@ const app = new Hono()
   });
 
 await migrate();
+await importSqlite();
 await importV1Config();
 await startScheduler();
 
