@@ -1,8 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import SQLite from "better-sqlite3";
-import { Kysely, SqliteDialect } from "kysely";
+import { Kysely, PostgresDialect, SqliteDialect } from "kysely";
 import { Migrator } from "kysely/migration";
+import pg from "pg";
 import { env } from "../env.ts";
 import { migrations } from "./migrations.ts";
 
@@ -48,21 +49,37 @@ export interface DB {
   };
 }
 
-// ponytail: SQLite only; add a PostgresDialect behind DATABASE_URL (like wa-gateway) if someone needs it
-fs.mkdirSync(env.DATA_DIR, { recursive: true });
-const sqlite = new SQLite(path.join(env.DATA_DIR, "database.db"));
-sqlite.pragma("journal_mode = WAL");
-sqlite.pragma("foreign_keys = ON");
+export const openSqlite = () => {
+  const file = new SQLite(path.join(env.DATA_DIR, "database.db"));
+  file.pragma("journal_mode = WAL");
+  file.pragma("foreign_keys = ON");
+  return file;
+};
 
-export const db = new Kysely<DB>({ dialect: new SqliteDialect({ database: sqlite }) });
+// bigint (backup size) and sum() come back from pg as strings; bytes fit a JS number
+pg.types.setTypeParser(pg.types.builtins.INT8, Number);
+pg.types.setTypeParser(pg.types.builtins.NUMERIC, Number);
 
-export const migrate = async () => {
+fs.mkdirSync(env.DATA_DIR, { recursive: true }); // also holds temp files while a backup runs
+const kysely = new Kysely<DB>({
+  dialect: env.DATABASE_URL
+    ? new PostgresDialect({ pool: new pg.Pool({ connectionString: env.DATABASE_URL }) })
+    : new SqliteDialect({ database: openSqlite() }),
+});
+// Postgres only: every query and migration goes to this schema (created if missing). Always explicit:
+// Kysely's migrator otherwise finds kysely_migration in another schema of the same database and breaks.
+const schema = env.DATABASE_URL ? env.DATABASE_SCHEMA : undefined;
+export const db = schema ? kysely.withSchema(schema) : kysely;
+
+export const runMigrations = async (target: Kysely<any>, migrationTableSchema: string | undefined) => {
   const { error, results } = await new Migrator({
-    db,
+    db: target,
     provider: { getMigrations: async () => migrations },
+    migrationTableSchema,
   }).migrateToLatest();
   for (const r of results ?? []) console.log(`[db] migration ${r.migrationName}: ${r.status}`);
   if (error) throw error;
 };
+export const migrate = () => runMigrations(db, schema);
 
 export const now = () => new Date().toISOString();

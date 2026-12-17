@@ -7,6 +7,8 @@ services:
       - "5555:5555"
     environment:
       - TZ=Asia/Jakarta # timezone for cron schedules
+      # - DATABASE_URL=postgres://user:pass@host:5432/backuper # instead of SQLite in ./data
+      # - DATABASE_SCHEMA=backuper # Postgres schema, default public
     volumes:
       - ./data:/app/data # SQLite database: plans, storages, backup history
       # upgrading from v1: mount your old config.yaml + logs, they are imported on first start

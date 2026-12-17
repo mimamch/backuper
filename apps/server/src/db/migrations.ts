@@ -56,7 +56,7 @@ export const migrations: Record<string, Migration> = {
         .addColumn("status", "text", (c) => c.notNull())
         .addColumn("trigger", "text", (c) => c.notNull())
         .addColumn("key", "text")
-        .addColumn("size", "integer")
+        .addColumn("size", "bigint") // int4 in Postgres would cap at 2 GB
         .addColumn("error", "text")
         .addColumn("started_at", "text", (c) => c.notNull())
         .addColumn("finished_at", "text")
