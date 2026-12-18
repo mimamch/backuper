@@ -5,6 +5,7 @@ import { Link, useSearchParams } from "react-router";
 import { toast } from "sonner";
 import type { PlanConfig as PlanInput } from "../../../server/src/backup/handlers.ts";
 import { api, call } from "@/api";
+import { CONN, ConnFields, connConfig } from "@/components/conn-fields";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter, CardHeader } from "@/components/ui/card";
@@ -29,34 +30,6 @@ const TYPES: Record<PlanType, { label: string; icon: typeof Database }> = {
   mongodb: { label: "MongoDB", icon: Database },
   redis: { label: "Redis", icon: Database },
   dir: { label: "Folder", icon: Folder },
-};
-
-type ConnField = { key: string; label: string; secret?: boolean; props?: React.ComponentProps<typeof Input> };
-const host: ConnField = { key: "host", label: "Host", props: { required: true, placeholder: "db.example.com" } };
-const port: ConnField = { key: "port", label: "Port", props: { required: true, type: "number", min: 1, max: 65535 } };
-const database: ConnField = { key: "database", label: "Database", props: { required: true, placeholder: "app" } };
-const username: ConnField = { key: "username", label: "Username", props: { required: true, autoComplete: "off" } };
-const password: ConnField = { key: "password", label: "Password", secret: true };
-/** Connection fields per database type, and their defaults. Folder plans have none. */
-const CONN: Record<Exclude<PlanType, "dir">, { fields: ConnField[]; defaults: Record<string, string> }> = {
-  postgresql: { fields: [host, port, database, username, password], defaults: { port: "5432", username: "postgres" } },
-  mysql: { fields: [host, port, database, username, password], defaults: { port: "3306", username: "root" } },
-  mongodb: {
-    fields: [
-      {
-        key: "uri",
-        label: "Connection string",
-        secret: true,
-        props: { required: true, className: "font-mono", placeholder: "mongodb://user:pass@host:27017/?authSource=admin" },
-      },
-      database,
-    ],
-    defaults: {},
-  },
-  redis: {
-    fields: [host, port, { ...username, props: { autoComplete: "off", placeholder: "default" } }, password],
-    defaults: { port: "6379" },
-  },
 };
 
 const PRESETS = [
@@ -306,7 +279,7 @@ const PlanDialog = ({ plan, storages, onClose }: { plan: Plan | null; storages: 
   const typed = () =>
     (type === "dir"
       ? { type, config: { path } }
-      : { type, config: Object.fromEntries(CONN[type].fields.map((f) => [f.key, conn[f.key] ?? ""])) }) as PlanInput;
+      : { type, config: connConfig(type, conn) }) as PlanInput;
 
   const test = useMutation({
     mutationFn: () => call(api.plans.test.$post({ json: { ...typed(), id: plan?.id } })),
@@ -378,27 +351,7 @@ const PlanDialog = ({ plan, storages, onClose }: { plan: Plan | null; storages: 
             </div>
 
             {type !== "dir" ? (
-              <div className="grid gap-4 rounded-lg border p-4 sm:grid-cols-[1fr_7rem]">
-                {CONN[type].fields.map((f) => (
-                  // port sits beside host; every other field starts its own row
-                  <Field key={f.key} className={f.key === "port" ? undefined : "sm:col-start-1"}>
-                    <FieldLabel htmlFor={`conn-${f.key}`}>{f.label}</FieldLabel>
-                    <Input
-                      id={`conn-${f.key}`}
-                      value={conn[f.key] ?? ""}
-                      onChange={(e) => setConn({ ...conn, [f.key]: e.target.value })}
-                      {...f.props}
-                      {...(f.secret && { type: "password", autoComplete: "new-password" })}
-                      {...(f.secret &&
-                        plan?.type === type && {
-                          // a saved secret may stay blank on edit
-                          required: false,
-                          placeholder: `Leave blank to keep the saved ${f.label.toLowerCase()}`,
-                        })}
-                    />
-                  </Field>
-                ))}
-              </div>
+              <ConnFields type={type} conn={conn} onChange={setConn} keepSecrets={plan?.type === type} />
             ) : (
               <Field>
                 <FieldLabel htmlFor="dir-path">Folder path</FieldLabel>

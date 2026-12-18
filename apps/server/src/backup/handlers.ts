@@ -6,9 +6,10 @@ import { mongodb } from "./handlers/mongodb.ts";
 import { mysql } from "./handlers/mysql.ts";
 import { postgresql } from "./handlers/postgresql.ts";
 import { redis } from "./handlers/redis.ts";
-import type { Source } from "./handlers/run.ts";
+import type { RestoreInput, Source, TargetTable } from "./handlers/run.ts";
 
-export type { Source };
+export type { RestoreInput, Source, TargetTable };
+export { ROW_CAP } from "./handlers/run.ts";
 
 export const handlers = { postgresql, mysql, mongodb, redis, dir };
 
@@ -43,3 +44,26 @@ export const mergeSecrets = (p: PlanConfig, saved: Record<string, unknown> | nul
 export const testPlan = async (p: PlanConfig) => void (await handlers[p.type].test(p.config as never));
 
 export const collect = (p: PlanConfig, tmp: string): Promise<Source> => handlers[p.type].collect(p.config as never, tmp);
+
+/** Types whose backups can be restored from the dashboard. Redis: an RDB file can only be loaded on the Redis host itself. */
+export const restorable = (type: PlanType) => "restore" in handlers[type];
+
+/** What the restore target already holds, so the user sees what they are about to overwrite. */
+export const inspect = (p: PlanConfig): Promise<TargetTable[]> => {
+  const h = handlers[p.type];
+  if (!("inspect" in h)) throw new Error(`${p.type} targets can't be checked`);
+  return h.inspect(p.config as never);
+};
+
+export const restore = (p: PlanConfig, input: RestoreInput) => {
+  const h = handlers[p.type];
+  if (!("restore" in h)) throw new Error(`${p.type} backups can't be restored from the dashboard`);
+  return h.restore(p.config as never, input);
+};
+
+/** Where a restore goes, without secrets: for the log and the dashboard. */
+export const describeTarget = (p: PlanConfig) => {
+  const c = p.config as Record<string, string | number>;
+  if (p.type === "mongodb") return `${String(c.uri).replace(/\/\/[^/]*@/, "//").split(/[/?]/, 3).join("/")}/${c.database}`;
+  return `${c.username}@${c.host}:${c.port}/${c.database}`;
+};

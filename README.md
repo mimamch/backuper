@@ -6,7 +6,7 @@ Self-hosted, scheduled backups of PostgreSQL, MySQL/MariaDB, MongoDB and Redis d
 
 ## Features
 
-- **Dashboard:** create, edit, pause and run backup plans; browse, download and delete backups.
+- **Dashboard:** create, edit, pause and run backup plans; browse, download and delete backups; restore a PostgreSQL, MySQL or MongoDB backup into any database you type in: it first shows what that database already holds, then restores with a live log and progress. PostgreSQL plans and restores can be limited to some schemas (e.g. `public` on Supabase).
 - **Cron schedules** with next-run preview, **retention** per plan (`Keep last N`, older files are deleted from storage).
 - **PostgreSQL** (`pg_dump -Fc`), **MySQL/MariaDB** (`mysqldump`), **MongoDB** (`mongodump --archive`, from a connection string, `mongodb+srv://` included), **Redis** (`redis-cli --rdb`) and **folder** backups, zipped and streamed straight to S3 (no full copy on disk for folders).
 - **Multiple storages:** each plan picks its bucket; "Test" buttons check credentials before you save.

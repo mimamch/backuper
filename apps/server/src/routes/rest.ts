@@ -3,12 +3,14 @@ import { randomUUID } from "node:crypto";
 import { Hono } from "hono";
 import { csrf } from "hono/csrf";
 import { HTTPException } from "hono/http-exception";
+import { streamSSE } from "hono/streaming";
 import cron from "node-cron";
 import { z } from "zod";
 import { hashPassword, verifyPassword } from "../auth/crypto.ts";
 import { clearFailures, lockedFor, recordFailure } from "../auth/throttle.ts";
 import { endLoginSession, getCurrentUser, requireUser, startLoginSession, type AuthEnv } from "../auth/index.ts";
-import { mergeSecrets, planConfig, publicConfig, testPlan, type PlanConfig } from "../backup/handlers.ts";
+import { inspect, mergeSecrets, ROW_CAP, planConfig, publicConfig, restorable, testPlan, type PlanConfig } from "../backup/handlers.ts";
+import { startRestore, watchRestore, type RestoreEvent } from "../backup/restore.ts";
 import { isRunning, nextRun, prune, runBackup, schedulePlan, unschedulePlan } from "../backup/runner.ts";
 import { db, now } from "../db/index.ts";
 import { log } from "../log.ts";
@@ -326,7 +328,7 @@ export const rest = new Hono<AuthEnv>()
         .innerJoin("plans", "plans.id", "backups.plan_id")
         .innerJoin("storages", "storages.id", "backups.storage_id")
         .selectAll("backups")
-        .select(["plans.name as plan_name", "storages.name as storage_name"])
+        .select(["plans.name as plan_name", "plans.type as plan_type", "storages.name as storage_name"])
         .orderBy("started_at", "desc")
         .limit(50);
       if (plan) q = q.where("plan_id", "=", plan);
@@ -342,6 +344,67 @@ export const rest = new Hono<AuthEnv>()
       "content-type": "application/zip",
       "content-disposition": `attachment; filename="${b.key.split("/").pop()!.replace(/[^\w.-]/g, "_")}"`,
       ...(file.size ? { "content-length": String(file.size) } : {}),
+    });
+  })
+  /** Restores into the database in the body (typed in by the user, never saved); follow it at /restores/:id. */
+  .post("/backups/:id/restore", validate("json", planConfig), async (c) => {
+    const b = await db
+      .selectFrom("backups")
+      .innerJoin("plans", "plans.id", "backups.plan_id")
+      .select(["key", "backups.storage_id", "status", "plans.name", "plans.type"])
+      .where("backups.id", "=", c.req.param("id"))
+      .executeTakeFirst();
+    if (!b?.key || b.status !== "success") throw new HTTPException(404, { message: "Backup not found" });
+    const target = c.req.valid("json");
+    if (!restorable(b.type)) throw new HTTPException(400, { message: `${b.type} backups can't be restored from the dashboard; download the zip instead` });
+    if (target.type !== b.type) throw new HTTPException(400, { message: `This is a ${b.type} backup` });
+    try {
+      const id = startRestore({ key: b.key, storage: await findStorage(b.storage_id), plan: b.name }, target, c.get("user").email);
+      return c.json({ id });
+    } catch (e) {
+      throw new HTTPException(409, { message: errorMessage(e) });
+    }
+  })
+  /** Connects to a restore target and lists what it already holds; the dashboard shows it before the user confirms. */
+  .post("/restores/inspect", validate("json", planConfig), async (c) => {
+    try {
+      return c.json({ ok: true as const, tables: await inspect(c.req.valid("json")), cap: ROW_CAP }); // rows above cap: "10,000+"
+    } catch (e) {
+      return c.json({ ok: false as const, message: errorMessage(e) });
+    }
+  })
+  /** Server-sent events: "init" (state and the log so far), then "line" and "state" until it ends. */
+  .get("/restores/:id", (c) => {
+    const events: RestoreEvent[] = [];
+    let wake = () => {};
+    const watch = watchRestore(c.req.param("id"), (e) => {
+      events.push(e);
+      wake();
+    });
+    if (!watch) throw new HTTPException(404, { message: "This restore is no longer tracked; see Activity for how it ended" });
+    c.header("X-Accel-Buffering", "no"); // nginx would otherwise hold the stream back
+    return streamSSE(c, async (sse) => {
+      let open = true;
+      sse.onAbort(() => {
+        open = false;
+        wake();
+      });
+      try {
+        await sse.writeSSE({ event: "init", data: JSON.stringify({ state: watch.state, lines: watch.lines }) });
+        let status = watch.state.status;
+        while (open && status === "running") {
+          if (!events.length) await new Promise<void>((r) => (wake = r));
+          for (const e of events.splice(0)) {
+            if ("line" in e) await sse.writeSSE({ event: "line", data: e.line });
+            else {
+              status = e.state.status;
+              await sse.writeSSE({ event: "state", data: JSON.stringify(e.state) });
+            }
+          }
+        }
+      } finally {
+        watch.stop();
+      }
     });
   })
   .delete("/backups/:id", async (c) => {

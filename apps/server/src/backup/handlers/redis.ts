@@ -18,7 +18,7 @@ export const redis = {
   secrets: ["password"] as const,
   test: async (c: Config) => {
     // redis-cli has no connect timeout, and exits 0 on error replies (NOAUTH, WRONGPASS): check the answer
-    const reply = (await run("redis-cli", [...args(c), "ping"], env(c), 15_000)).trim();
+    const reply = (await run("redis-cli", [...args(c), "ping"], env(c), { timeout: 15_000 })).trim();
     if (!reply.endsWith("PONG")) throw new Error(reply || "No reply to PING");
   },
   collect: async (c: Config, tmp: string): Promise<Source> => {

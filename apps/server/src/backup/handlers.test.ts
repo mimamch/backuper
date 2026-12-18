@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mergeSecrets, planConfig, publicConfig } from "./handlers.ts";
+import { describeTarget, mergeSecrets, planConfig, publicConfig } from "./handlers.ts";
 
 const pg = { host: "db", port: 5432, database: "app", username: "u", password: "s3cret" };
 
@@ -29,4 +29,10 @@ test("each database type parses its form input and hides its secret", () => {
     assert.equal((mergeSecrets(blank, p.config).config as Record<string, unknown>)[secret], (config as Record<string, unknown>)[secret]);
   }
   assert.throws(() => planConfig.parse({ type: "mongodb", config: { uri: "http://x", database: "app" } }));
+});
+
+test("a restore target is logged without its password", () => {
+  const mongo = planConfig.parse({ type: "mongodb", config: { uri: "mongodb+srv://u:s3cret@cluster.example.net/admin?authSource=admin", database: "app" } });
+  assert.equal(describeTarget(mongo), "mongodb+srv://cluster.example.net/app");
+  assert.equal(describeTarget(planConfig.parse({ type: "postgresql", config: pg })), "u@db:5432/app");
 });
