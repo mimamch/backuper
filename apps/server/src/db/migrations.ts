@@ -65,4 +65,18 @@ export const migrations: Record<string, Migration> = {
       await db.schema.createIndex("backups_recent").on("backups").column("started_at").execute();
     },
   },
+  "002_logs": {
+    async up(db: Kysely<any>) {
+      await db.schema
+        .createTable("logs")
+        .addColumn("id", "text", (c) => c.primaryKey())
+        .addColumn("level", "text", (c) => c.notNull())
+        .addColumn("scope", "text", (c) => c.notNull())
+        .addColumn("message", "text", (c) => c.notNull())
+        .addColumn("actor", "text")
+        .addColumn("created_at", "text", (c) => c.notNull())
+        .execute();
+      await db.schema.createIndex("logs_recent").on("logs").column("created_at").execute();
+    },
+  },
 };

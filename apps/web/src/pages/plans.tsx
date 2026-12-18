@@ -3,7 +3,9 @@ import { CalendarClock, Database, Folder, History, Pencil, Play, PlugZap, Plus, 
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { toast } from "sonner";
+import type { PlanConfig as PlanInput } from "../../../server/src/backup/handlers.ts";
 import { api, call } from "@/api";
+import { CONN, ConnFields, connConfig } from "@/components/conn-fields";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter, CardHeader } from "@/components/ui/card";
@@ -24,6 +26,9 @@ type PlanType = Plan["type"];
 
 const TYPES: Record<PlanType, { label: string; icon: typeof Database }> = {
   postgresql: { label: "PostgreSQL", icon: Database },
+  mysql: { label: "MySQL / MariaDB", icon: Database },
+  mongodb: { label: "MongoDB", icon: Database },
+  redis: { label: "Redis", icon: Database },
   dir: { label: "Folder", icon: Folder },
 };
 
@@ -40,7 +45,10 @@ const useServerTimezone = () =>
 
 const target = (p: Plan) => {
   const c = p.config as Record<string, string>;
-  return p.type === "postgresql" ? `${c.username}@${c.host}:${c.port}/${c.database}` : c.path;
+  if (p.type === "dir") return c.path;
+  if (p.type === "mongodb") return c.database;
+  if (p.type === "redis") return `${c.host}:${c.port}`;
+  return `${c.username}@${c.host}:${c.port}/${c.database}`;
 };
 
 export const PlansPage = () => {
@@ -129,7 +137,7 @@ export const PlansPage = () => {
             <EmptyDescription>
               {noStorage
                 ? "First add a storage (an S3-compatible bucket) for the backups to go to."
-                : "Back up a PostgreSQL database or a folder on a schedule."}
+                : "Back up a database (PostgreSQL, MySQL, MongoDB, Redis) or a folder on a schedule."}
             </EmptyDescription>
           </EmptyHeader>
           <EmptyContent>
@@ -176,7 +184,7 @@ export const PlansPage = () => {
                     <p className="text-xs text-muted-foreground">Schedule</p>
                     <p className="mt-1 font-mono">{p.schedule}</p>
                     <p className="text-xs text-muted-foreground">
-                      {p.active ? (p.nextRun ? `Next ${formatDate(p.nextRun, tz)} (${timeAgo(p.nextRun)})` : "—") : "Paused"}
+                      {p.active ? (p.nextRun ? `Next ${formatDate(p.nextRun, tz)}${tz ? ` ${tz}` : ""} (${timeAgo(p.nextRun)})` : "—") : "Paused"}
                     </p>
                   </div>
                   <div>
@@ -255,19 +263,23 @@ const PlanDialog = ({ plan, storages, onClose }: { plan: Plan | null; storages: 
   const tz = useServerTimezone();
   const [maxBackups, setMaxBackups] = useState(String(plan?.max_backups ?? 7));
   const [storageId, setStorageId] = useState(plan?.storage_id ?? storages[0]?.id ?? "");
-  const [pg, setPg] = useState({
-    host: String(saved.host ?? ""),
-    port: String(saved.port ?? 5432),
-    database: String(saved.database ?? ""),
-    username: String(saved.username ?? "postgres"),
-    password: "",
+  // a type's defaults, then what was saved for it (secrets never come back from the server)
+  const connFor = (t: PlanType): Record<string, string> => ({
+    ...(t === "dir" ? {} : CONN[t].defaults),
+    ...(plan?.type === t ? Object.fromEntries(Object.entries(saved).map(([k, v]) => [k, String(v)])) : {}),
   });
+  const [conn, setConn] = useState(() => connFor(type));
+  const changeType = (t: PlanType) => {
+    setType(t);
+    setConn(connFor(t));
+  };
   const [path, setPath] = useState(String(saved.path ?? ""));
 
+  // the server validates and coerces each type's config (planConfig in handlers.ts)
   const typed = () =>
-    type === "postgresql"
-      ? { type, config: { ...pg, port: Number(pg.port) } }
-      : { type, config: { path } };
+    (type === "dir"
+      ? { type, config: { path } }
+      : { type, config: connConfig(type, conn) }) as PlanInput;
 
   const test = useMutation({
     mutationFn: () => call(api.plans.test.$post({ json: { ...typed(), id: plan?.id } })),
@@ -292,13 +304,6 @@ const PlanDialog = ({ plan, storages, onClose }: { plan: Plan | null; storages: 
       onClose();
     },
   });
-
-  const pgField = (key: keyof typeof pg, label: string, props: React.ComponentProps<typeof Input> = {}) => (
-    <Field>
-      <FieldLabel htmlFor={`pg-${key}`}>{label}</FieldLabel>
-      <Input id={`pg-${key}`} value={pg[key]} onChange={(e) => setPg({ ...pg, [key]: e.target.value })} {...props} />
-    </Field>
-  );
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
@@ -330,7 +335,7 @@ const PlanDialog = ({ plan, storages, onClose }: { plan: Plan | null; storages: 
               </Field>
               <Field>
                 <FieldLabel>Type</FieldLabel>
-                <Select value={type} onValueChange={(v) => setType(v as PlanType)}>
+                <Select value={type} onValueChange={(v) => changeType(v as PlanType)}>
                   <SelectTrigger className="w-full">
                     <SelectValue />
                   </SelectTrigger>
@@ -345,20 +350,8 @@ const PlanDialog = ({ plan, storages, onClose }: { plan: Plan | null; storages: 
               </Field>
             </div>
 
-            {type === "postgresql" ? (
-              <div className="grid gap-4 rounded-lg border p-4 sm:grid-cols-[1fr_7rem]">
-                {pgField("host", "Host", { required: true, placeholder: "db.example.com" })}
-                {pgField("port", "Port", { required: true, type: "number", min: 1, max: 65535 })}
-                {pgField("database", "Database", { required: true, placeholder: "app" })}
-                <div className="hidden sm:block" />
-                {pgField("username", "Username", { required: true, autoComplete: "off" })}
-                <div className="hidden sm:block" />
-                {pgField("password", "Password", {
-                  type: "password",
-                  autoComplete: "new-password",
-                  placeholder: plan?.type === "postgresql" ? "Leave blank to keep the saved password" : "",
-                })}
-              </div>
+            {type !== "dir" ? (
+              <ConnFields type={type} conn={conn} onChange={setConn} keepSecrets={plan?.type === type} />
             ) : (
               <Field>
                 <FieldLabel htmlFor="dir-path">Folder path</FieldLabel>

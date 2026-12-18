@@ -3,14 +3,17 @@ import { randomUUID } from "node:crypto";
 import { Hono } from "hono";
 import { csrf } from "hono/csrf";
 import { HTTPException } from "hono/http-exception";
+import { streamSSE } from "hono/streaming";
 import cron from "node-cron";
 import { z } from "zod";
 import { hashPassword, verifyPassword } from "../auth/crypto.ts";
 import { clearFailures, lockedFor, recordFailure } from "../auth/throttle.ts";
 import { endLoginSession, getCurrentUser, requireUser, startLoginSession, type AuthEnv } from "../auth/index.ts";
-import { mergeSecrets, planConfig, publicConfig, testPlan, type PlanConfig } from "../backup/handlers.ts";
+import { inspect, mergeSecrets, ROW_CAP, planConfig, publicConfig, restorable, testPlan, type PlanConfig } from "../backup/handlers.ts";
+import { startRestore, watchRestore, type RestoreEvent } from "../backup/restore.ts";
 import { isRunning, nextRun, prune, runBackup, schedulePlan, unschedulePlan } from "../backup/runner.ts";
 import { db, now } from "../db/index.ts";
+import { log } from "../log.ts";
 import { deleteObject, downloadObject, testStorage } from "../storage.ts";
 import { validate } from "./validate.ts";
 
@@ -91,6 +94,7 @@ export const rest = new Hono<AuthEnv>()
       return true;
     });
     if (!created) throw new HTTPException(409, { message: "Setup already completed" });
+    log("info", "auth", "Created the first account", p.email);
     await startLoginSession(c, id);
     return c.json({ ok: true });
   })
@@ -104,10 +108,12 @@ export const rest = new Hono<AuthEnv>()
     const user = await db.selectFrom("users").selectAll().where("email", "=", p.email).executeTakeFirst();
     if (!user || !(await verifyPassword(p.password, user.password_hash))) {
       recordFailure(p.email);
+      log("warn", "auth", "Failed sign-in", p.email);
       throw new HTTPException(401, { message: "Invalid email or password" });
     }
     clearFailures(p.email);
     await startLoginSession(c, user.id);
+    log("info", "auth", "Signed in", p.email);
     return c.json({ ok: true });
   })
   .post("/logout", async (c) => {
@@ -129,6 +135,7 @@ export const rest = new Hono<AuthEnv>()
       throw new HTTPException(400, { message: "Current password is wrong" });
     }
     await db.updateTable("users").set({ password_hash: await hashPassword(p.newPassword) }).where("id", "=", me.id).execute();
+    log("info", "auth", "Changed password", me.email);
     return c.json({ ok: true });
   })
 
@@ -146,12 +153,14 @@ export const rest = new Hono<AuthEnv>()
     const s = await withSecret(c.req.valid("json"));
     const id = randomUUID();
     await db.insertInto("storages").values({ id, ...s, created_at: now() }).execute();
+    log("info", "storage", `Created storage ${s.name}`, c.get("user").email);
     return c.json({ id });
   })
   .put("/storages/:id", validate("json", storageInput), async (c) => {
     const id = c.req.param("id");
     const s = await withSecret(c.req.valid("json"), id);
     await db.updateTable("storages").set(s).where("id", "=", id).execute();
+    log("info", "storage", `Updated storage ${s.name}`, c.get("user").email);
     return c.json({ id });
   })
   .delete("/storages/:id", async (c) => {
@@ -160,7 +169,9 @@ export const rest = new Hono<AuthEnv>()
     if (used) throw new HTTPException(409, { message: `Plan "${used.name}" still uses this storage` });
     const kept = await db.selectFrom("backups").select("id").where("storage_id", "=", id).executeTakeFirst();
     if (kept) throw new HTTPException(409, { message: "Some backups are still stored here; delete them first" });
+    const { name } = await findStorage(id);
     await db.deleteFrom("storages").where("id", "=", id).execute();
+    log("info", "storage", `Deleted storage ${name}`, c.get("user").email);
     return c.json({ ok: true });
   })
   /** Tests unsaved settings from the form; `id` fills a blank secret when editing. */
@@ -235,6 +246,7 @@ export const rest = new Hono<AuthEnv>()
     };
     await db.insertInto("plans").values(plan).execute();
     schedulePlan(plan);
+    log("info", "plan", `Created plan ${plan.name} (${plan.schedule}${plan.active ? "" : ", paused"})`, c.get("user").email);
     return c.json({ id: plan.id });
   })
   .put("/plans/:id", validate("json", planInput), async (c) => {
@@ -261,6 +273,7 @@ export const rest = new Hono<AuthEnv>()
       .returningAll()
       .executeTakeFirstOrThrow();
     schedulePlan(plan);
+    log("info", "plan", `Updated plan ${plan.name} (${plan.schedule}${plan.active ? "" : ", paused"})`, c.get("user").email);
     if (plan.max_backups < old.max_backups) await prune(plan); // lowered retention applies now, not at the next run
     return c.json({ id });
   })
@@ -273,20 +286,24 @@ export const rest = new Hono<AuthEnv>()
       .executeTakeFirst();
     if (!plan) throw new HTTPException(404, { message: "Plan not found" });
     schedulePlan(plan);
+    log("info", "plan", `${plan.active ? "Resumed" : "Paused"} plan ${plan.name}`, c.get("user").email);
     return c.json({ active: !!plan.active });
   })
   /** Removes the plan and its history; files already in storage are left alone. */
   .delete("/plans/:id", async (c) => {
     const id = c.req.param("id");
     if (isRunning(id)) throw new HTTPException(409, { message: "Wait for the running backup to finish" });
+    const { name } = await findPlan(id);
     unschedulePlan(id);
     await db.deleteFrom("plans").where("id", "=", id).execute();
+    log("info", "plan", `Deleted plan ${name}`, c.get("user").email);
     return c.json({ ok: true });
   })
   .post("/plans/:id/run", async (c) => {
     const plan = await findPlan(c.req.param("id"));
     if (isRunning(plan.id)) throw new HTTPException(409, { message: "This plan is already running" });
-    runBackup(plan.id, "manual").catch((e) => console.error(`[backup] ${plan.name}:`, errorMessage(e)));
+    log("info", "plan", `Run now: ${plan.name}`, c.get("user").email);
+    runBackup(plan.id, "manual").catch((e) => log("error", "backup", `${plan.name}: ${errorMessage(e)}`));
     return c.json({ ok: true });
   })
   /** Tests unsaved settings from the form; `id` fills blank secrets when editing. */
@@ -311,7 +328,7 @@ export const rest = new Hono<AuthEnv>()
         .innerJoin("plans", "plans.id", "backups.plan_id")
         .innerJoin("storages", "storages.id", "backups.storage_id")
         .selectAll("backups")
-        .select(["plans.name as plan_name", "storages.name as storage_name"])
+        .select(["plans.name as plan_name", "plans.type as plan_type", "storages.name as storage_name"])
         .orderBy("started_at", "desc")
         .limit(50);
       if (plan) q = q.where("plan_id", "=", plan);
@@ -329,13 +346,89 @@ export const rest = new Hono<AuthEnv>()
       ...(file.size ? { "content-length": String(file.size) } : {}),
     });
   })
+  /** Restores into the database in the body (typed in by the user, never saved); follow it at /restores/:id. */
+  .post("/backups/:id/restore", validate("json", planConfig), async (c) => {
+    const b = await db
+      .selectFrom("backups")
+      .innerJoin("plans", "plans.id", "backups.plan_id")
+      .select(["key", "backups.storage_id", "status", "plans.name", "plans.type"])
+      .where("backups.id", "=", c.req.param("id"))
+      .executeTakeFirst();
+    if (!b?.key || b.status !== "success") throw new HTTPException(404, { message: "Backup not found" });
+    const target = c.req.valid("json");
+    if (!restorable(b.type)) throw new HTTPException(400, { message: `${b.type} backups can't be restored from the dashboard; download the zip instead` });
+    if (target.type !== b.type) throw new HTTPException(400, { message: `This is a ${b.type} backup` });
+    try {
+      const id = startRestore({ key: b.key, storage: await findStorage(b.storage_id), plan: b.name }, target, c.get("user").email);
+      return c.json({ id });
+    } catch (e) {
+      throw new HTTPException(409, { message: errorMessage(e) });
+    }
+  })
+  /** Connects to a restore target and lists what it already holds; the dashboard shows it before the user confirms. */
+  .post("/restores/inspect", validate("json", planConfig), async (c) => {
+    try {
+      return c.json({ ok: true as const, tables: await inspect(c.req.valid("json")), cap: ROW_CAP }); // rows above cap: "10,000+"
+    } catch (e) {
+      return c.json({ ok: false as const, message: errorMessage(e) });
+    }
+  })
+  /** Server-sent events: "init" (state and the log so far), then "line" and "state" until it ends. */
+  .get("/restores/:id", (c) => {
+    const events: RestoreEvent[] = [];
+    let wake = () => {};
+    const watch = watchRestore(c.req.param("id"), (e) => {
+      events.push(e);
+      wake();
+    });
+    if (!watch) throw new HTTPException(404, { message: "This restore is no longer tracked; see Activity for how it ended" });
+    c.header("X-Accel-Buffering", "no"); // nginx would otherwise hold the stream back
+    return streamSSE(c, async (sse) => {
+      let open = true;
+      sse.onAbort(() => {
+        open = false;
+        wake();
+      });
+      try {
+        await sse.writeSSE({ event: "init", data: JSON.stringify({ state: watch.state, lines: watch.lines }) });
+        let status = watch.state.status;
+        while (open && status === "running") {
+          if (!events.length) await new Promise<void>((r) => (wake = r));
+          for (const e of events.splice(0)) {
+            if ("line" in e) await sse.writeSSE({ event: "line", data: e.line });
+            else {
+              status = e.state.status;
+              await sse.writeSSE({ event: "state", data: JSON.stringify(e.state) });
+            }
+          }
+        }
+      } finally {
+        watch.stop();
+      }
+    });
+  })
   .delete("/backups/:id", async (c) => {
     const b = await db.selectFrom("backups").selectAll().where("id", "=", c.req.param("id")).executeTakeFirst();
     if (!b) throw new HTTPException(404, { message: "Backup not found" });
     if (b.status === "running") throw new HTTPException(409, { message: "This backup is still running" });
     if (b.key && b.status === "success") await deleteObject(await findStorage(b.storage_id), b.key);
     await db.deleteFrom("backups").where("id", "=", b.id).execute();
+    log("info", "backup", `Deleted ${b.status} backup ${b.key ?? `from ${b.started_at}`}`, c.get("user").email);
     return c.json({ ok: true });
-  });
+  })
+
+  /* -------------------------------- logs -------------------------------- */
+  .get(
+    "/logs",
+    validate("query", z.object({ level: z.enum(["info", "warn", "error"]).optional(), before: z.string().optional() })),
+    async (c) => {
+      const { level, before } = c.req.valid("query");
+      let q = db.selectFrom("logs").selectAll().orderBy("created_at", "desc").limit(100);
+      if (level === "warn") q = q.where("level", "in", ["warn", "error"]); // "warn" = warnings and up
+      else if (level) q = q.where("level", "=", level);
+      if (before) q = q.where("created_at", "<", before); // ponytail: same boundary-millisecond caveat as /backups
+      return c.json(await q.execute());
+    },
+  );
 
 export type RestApi = typeof rest;

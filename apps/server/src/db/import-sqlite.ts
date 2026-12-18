@@ -4,10 +4,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { Kysely, SqliteDialect } from "kysely";
 import { env } from "../env.ts";
+import { log } from "../log.ts";
 import { db, openSqlite, runMigrations, type DB } from "./index.ts";
 
 // parents before children, for the foreign keys
-const TABLES = ["users", "auth_sessions", "storages", "plans", "backups"] as const;
+const TABLES = ["users", "auth_sessions", "storages", "plans", "backups", "logs"] as const;
 const CHUNK = 500; // rows per insert: Postgres allows 65535 parameters per query
 
 export const importSqlite = async () => {
@@ -24,7 +25,7 @@ export const importSqlite = async () => {
       for (const table of TABLES) {
         const rows = await sqlite.selectFrom(table).selectAll().execute();
         for (let i = 0; i < rows.length; i += CHUNK) await trx.insertInto(table).values(rows.slice(i, i + CHUNK) as never).execute();
-        console.log(`[import] ${table}: ${rows.length} row(s) copied from SQLite`);
+        log("info", "system", `Import: ${table}: ${rows.length} row(s) copied from SQLite`);
       }
     });
   } finally {

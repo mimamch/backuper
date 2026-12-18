@@ -10,6 +10,7 @@ import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import "@/index.css";
 import { AccountPage } from "@/pages/account";
+import { ActivityPage } from "@/pages/activity";
 import { LoginPage, SetupPage } from "@/pages/auth";
 import { BackupsPage } from "@/pages/backups";
 import { PlansPage } from "@/pages/plans";
@@ -43,6 +44,7 @@ const App = () => {
         <Route path="/plans" element={<PlansPage />} />
         <Route path="/backups" element={<BackupsPage />} />
         <Route path="/storages" element={<StoragesPage />} />
+        <Route path="/activity" element={<ActivityPage />} />
         <Route path="/account" element={<AccountPage user={data.user} />} />
         <Route path="*" element={<Navigate to="/plans" replace />} />
       </Routes>

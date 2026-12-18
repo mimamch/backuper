@@ -4,11 +4,12 @@ import SQLite from "better-sqlite3";
 import { Kysely, PostgresDialect, SqliteDialect } from "kysely";
 import { Migrator } from "kysely/migration";
 import pg from "pg";
+import type { PlanType } from "../backup/handlers.ts";
 import { env } from "../env.ts";
 import { migrations } from "./migrations.ts";
 
-export type PlanType = "postgresql" | "dir";
 export type BackupStatus = "running" | "success" | "failed";
+export type LogLevel = "info" | "warn" | "error";
 
 export interface DB {
   users: { id: string; email: string; name: string; password_hash: string; created_at: string };
@@ -46,6 +47,15 @@ export interface DB {
     error: string | null;
     started_at: string;
     finished_at: string | null;
+  };
+  // audit log: what the server did (runs, retention, startup) and who changed what
+  logs: {
+    id: string;
+    level: LogLevel;
+    scope: string; // "backup", "system", "auth", "plan", "storage"
+    message: string;
+    actor: string | null; // user email, null = the server itself
+    created_at: string;
   };
 }
 
