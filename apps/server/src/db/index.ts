@@ -4,10 +4,10 @@ import SQLite from "better-sqlite3";
 import { Kysely, PostgresDialect, SqliteDialect } from "kysely";
 import { Migrator } from "kysely/migration";
 import pg from "pg";
+import type { PlanType } from "../backup/handlers.ts";
 import { env } from "../env.ts";
 import { migrations } from "./migrations.ts";
 
-export type PlanType = "postgresql" | "dir";
 export type BackupStatus = "running" | "success" | "failed";
 export type LogLevel = "info" | "warn" | "error";
 

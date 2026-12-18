@@ -1,6 +1,6 @@
 # Backuper
 
-Self-hosted, scheduled backups of PostgreSQL databases and folders to any S3-compatible storage (AWS S3, Cloudflare R2, MinIO, DigitalOcean Spaces, …), managed from a web dashboard.
+Self-hosted, scheduled backups of PostgreSQL, MySQL/MariaDB, MongoDB and Redis databases and folders to any S3-compatible storage (AWS S3, Cloudflare R2, MinIO, DigitalOcean Spaces, …), managed from a web dashboard.
 
 ![Backuper dashboard: backup plans](docs/plans.png)
 
@@ -8,10 +8,10 @@ Self-hosted, scheduled backups of PostgreSQL databases and folders to any S3-com
 
 - **Dashboard:** create, edit, pause and run backup plans; browse, download and delete backups.
 - **Cron schedules** with next-run preview, **retention** per plan (`Keep last N`, older files are deleted from storage).
-- **PostgreSQL** (`pg_dump -Fc`) and **folder** backups, zipped and streamed straight to S3 (no full copy on disk for folders).
+- **PostgreSQL** (`pg_dump -Fc`), **MySQL/MariaDB** (`mysqldump`), **MongoDB** (`mongodump --archive`, from a connection string, `mongodb+srv://` included), **Redis** (`redis-cli --rdb`) and **folder** backups, zipped and streamed straight to S3 (no full copy on disk for folders).
 - **Multiple storages:** each plan picks its bucket; "Test" buttons check credentials before you save.
 - **Internal database:** SQLite in `./data` by default, or PostgreSQL via `DATABASE_URL`. Holds plans, storages and the full backup history. No config file to edit.
-- Ships with `pg_dump`/`psql` from the official PostgreSQL repo inside the Docker image.
+- The Docker image ships every dump tool: `pg_dump`/`psql` from the official PostgreSQL repo, the MariaDB client (`mysqldump`, also for MySQL), `mongodump` and `redis-cli`.
 
 ## Quick start
 

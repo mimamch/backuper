@@ -1,65 +1,26 @@
-// What a plan backs up. Each type validates its own config, can test it, and produces what goes in the zip.
-import { spawn } from "node:child_process";
-import fs from "node:fs/promises";
-import path from "node:path";
+// What a plan backs up. Each type (one file in ./handlers) validates its own config, can test it,
+// and produces what goes in the zip. To add a type: write its file, then register it here twice.
 import { z } from "zod";
+import { dir } from "./handlers/dir.ts";
+import { mongodb } from "./handlers/mongodb.ts";
+import { mysql } from "./handlers/mysql.ts";
+import { postgresql } from "./handlers/postgresql.ts";
+import { redis } from "./handlers/redis.ts";
+import type { Source } from "./handlers/run.ts";
 
-/** A folder (zipped as-is) or a single file to put in the zip. */
-export type Source = { dir: string } | { file: string; name: string };
+export type { Source };
 
-const run = (cmd: string, args: string[], extraEnv: Record<string, string>) =>
-  new Promise<void>((resolve, reject) => {
-    const p = spawn(cmd, args, { env: { ...process.env, ...extraEnv }, stdio: ["ignore", "ignore", "pipe"] });
-    let stderr = "";
-    p.stderr.on("data", (d) => (stderr = (stderr + d).slice(-2000)));
-    p.on("error", (e: NodeJS.ErrnoException) =>
-      reject(new Error(e.code === "ENOENT" ? `${cmd} is not installed on the server` : e.message)),
-    );
-    p.on("close", (code) => (code === 0 ? resolve() : reject(new Error(stderr.trim() || `${cmd} exited with code ${code}`))));
-  });
-
-const postgresql = z.object({
-  host: z.string().trim().min(1),
-  port: z.coerce.number().int().min(1).max(65535).default(5432),
-  database: z.string().trim().min(1),
-  username: z.string().trim().min(1),
-  password: z.string().default(""),
-});
-type Pg = z.infer<typeof postgresql>;
-const pgArgs = (c: Pg) => ["-h", c.host, "-p", String(c.port), "-U", c.username, "-w"];
-// PGCONNECT_TIMEOUT: an unreachable host fails in 10s instead of hanging the run
-const pgEnv = (c: Pg) => ({ PGPASSWORD: c.password, PGCONNECT_TIMEOUT: "10" });
-
-const dir = z.object({ path: z.string().trim().min(1) });
-
-export const handlers = {
-  postgresql: {
-    schema: postgresql,
-    secrets: ["password"] as const,
-    test: (c: Pg) => run("psql", [...pgArgs(c), "-d", c.database, "-c", "select 1"], pgEnv(c)),
-    collect: async (c: Pg, tmp: string): Promise<Source> => {
-      const file = path.join(tmp, `${c.database}.dump`);
-      await run("pg_dump", [...pgArgs(c), "-Fc", "-f", file, c.database], pgEnv(c));
-      return { file, name: `${c.database}.dump` };
-    },
-  },
-  dir: {
-    schema: dir,
-    secrets: [] as const,
-    test: async (c: z.infer<typeof dir>) => {
-      const stat = await fs.stat(c.path).catch(() => null);
-      if (!stat?.isDirectory()) throw new Error(`${c.path} is not a folder on the server`);
-    },
-    collect: async (c: z.infer<typeof dir>): Promise<Source> => ({ dir: c.path }),
-  },
-};
+export const handlers = { postgresql, mysql, mongodb, redis, dir };
 
 export type PlanType = keyof typeof handlers;
 
 /** Plan input as the dashboard sends it: one config shape per type. */
 export const planConfig = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("postgresql"), config: postgresql }),
-  z.object({ type: z.literal("dir"), config: dir }),
+  z.object({ type: z.literal("postgresql"), config: postgresql.schema }),
+  z.object({ type: z.literal("mysql"), config: mysql.schema }),
+  z.object({ type: z.literal("mongodb"), config: mongodb.schema }),
+  z.object({ type: z.literal("redis"), config: redis.schema }),
+  z.object({ type: z.literal("dir"), config: dir.schema }),
 ]);
 export type PlanConfig = z.infer<typeof planConfig>;
 
@@ -78,8 +39,7 @@ export const mergeSecrets = (p: PlanConfig, saved: Record<string, unknown> | nul
   return { ...p, config } as PlanConfig;
 };
 
-export const testPlan = (p: PlanConfig) =>
-  p.type === "postgresql" ? handlers.postgresql.test(p.config) : handlers.dir.test(p.config);
+// planConfig ties each config to its type; TS can't follow that through handlers[p.type]
+export const testPlan = async (p: PlanConfig) => void (await handlers[p.type].test(p.config as never));
 
-export const collect = (p: PlanConfig, tmp: string) =>
-  p.type === "postgresql" ? handlers.postgresql.collect(p.config, tmp) : handlers.dir.collect(p.config);
+export const collect = (p: PlanConfig, tmp: string): Promise<Source> => handlers[p.type].collect(p.config as never, tmp);
