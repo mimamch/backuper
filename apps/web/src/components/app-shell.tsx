@@ -49,8 +49,9 @@ const UserMenu = ({ user }: { user: Me }) => {
 
   const logout = async () => {
     await api.logout.$post();
-    queryClient.clear();
-    queryClient.invalidateQueries({ queryKey: ["status"] });
+    // Not clear(): it drops the "status" query App is watching, so nothing refetches and the screen never swaps.
+    await queryClient.refetchQueries({ queryKey: ["status"] }); // user is now null → login screen
+    queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== "status" }); // forget the old user's data
   };
 
   return (
