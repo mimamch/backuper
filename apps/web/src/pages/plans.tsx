@@ -176,7 +176,7 @@ export const PlansPage = () => {
                     <p className="text-xs text-muted-foreground">Schedule</p>
                     <p className="mt-1 font-mono">{p.schedule}</p>
                     <p className="text-xs text-muted-foreground">
-                      {p.active ? (p.nextRun ? `Next ${formatDate(p.nextRun, tz)} (${timeAgo(p.nextRun)})` : "—") : "Paused"}
+                      {p.active ? (p.nextRun ? `Next ${formatDate(p.nextRun, tz)}${tz ? ` ${tz}` : ""} (${timeAgo(p.nextRun)})` : "—") : "Paused"}
                     </p>
                   </div>
                   <div>

@@ -10,6 +10,7 @@ import { importSqlite } from "./db/import-sqlite.ts";
 import { importV1Config } from "./db/import-v1.ts";
 import { migrate } from "./db/index.ts";
 import { env } from "./env.ts";
+import { log } from "./log.ts";
 import { rest } from "./routes/rest.ts";
 
 const indexHtmlPath = path.join(env.WEB_DIST, "index.html");
@@ -32,7 +33,7 @@ const app = new Hono()
     if (err instanceof HTTPException) {
       return err.message ? c.json({ message: err.message }, err.status) : err.getResponse();
     }
-    console.error("APP ERROR:", err);
+    log("error", "system", `${c.req.method} ${c.req.path}: ${err.stack ?? err.message}`);
     return c.json({ message: env.NODE_ENV === "production" ? "Something went wrong, please try again later!" : err.message }, 500);
   });
 

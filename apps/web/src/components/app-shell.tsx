@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { ChevronsUpDown, CalendarClock, Archive, HardDrive, LogOut, Monitor, Moon, Sun, UserRound } from "lucide-react";
+import { ChevronsUpDown, CalendarClock, Archive, HardDrive, LogOut, Monitor, Moon, ScrollText, Sun, UserRound } from "lucide-react";
 import { useTheme } from "next-themes";
 import type { ReactNode } from "react";
 import { Link, useLocation } from "react-router";
@@ -39,6 +39,7 @@ const nav = [
   { to: "/plans", label: "Plans", icon: CalendarClock },
   { to: "/backups", label: "Backups", icon: Archive },
   { to: "/storages", label: "Storages", icon: HardDrive },
+  { to: "/activity", label: "Activity", icon: ScrollText },
 ];
 
 const UserMenu = ({ user }: { user: Me }) => {

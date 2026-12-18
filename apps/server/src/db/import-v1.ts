@@ -6,6 +6,7 @@ import path from "node:path";
 import YAML from "yaml";
 import { z } from "zod";
 import { env } from "../env.ts";
+import { log } from "../log.ts";
 import { db, now } from "./index.ts";
 
 const v1 = z.object({
@@ -96,5 +97,5 @@ export const importV1Config = async () => {
       }
     }
   });
-  console.log(`[import] imported ${plans.length} plan(s) from ${env.CONFIG_FILE}; manage them in the dashboard from now on`);
+  log("info", "system", `Import: ${plans.length} plan(s) from ${env.CONFIG_FILE}; manage them in the dashboard from now on`);
 };
